@@ -1,0 +1,56 @@
+name: Void Linux 32-bit build
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build-32bit-void.yml'
+      - '.github/scripts/build-void-32bit.sh'
+
+concurrency:
+  group: void-32bit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build (i686, Void Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Pull Void Linux i686 container
+        run: docker pull --platform linux/386 ghcr.io/void-linux/void-glibc-full:20261201R1
+
+      - name: Build in Void Linux i686 container
+        run: |
+          # Keep the container's writable mounts outside the checkout: the
+          # script copies /src into /build and a nested /build would recurse.
+          mkdir -p "$RUNNER_TEMP/atl-build" "$RUNNER_TEMP/atl-dist"
+          set -o pipefail
+          # The default seccomp profile makes 32-bit getaddrinfo fail on the
+          # runner, so xbps and git cannot resolve hosts.
+          docker run --rm --platform linux/386 --shm-size=1g \
+            --security-opt seccomp=unconfined \
+            -e ATL_SRC=/src \
+            -v "$PWD:/src:ro" \
+            -v "$RUNNER_TEMP/atl-build:/build" \
+            -v "$RUNNER_TEMP/atl-dist:/out" \
+            ghcr.io/void-linux/void-glibc-full:20261201R1 \
+            /bin/sh /src/.github/scripts/build-void-32bit.sh 2>&1 |
+            tee "$RUNNER_TEMP/atl-dist/build.log"
+          mkdir -p dist
+          cp "$RUNNER_TEMP/atl-dist/"*.tar.gz "$RUNNER_TEMP/atl-dist/build.log" dist/
+
+      - name: Upload build
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: android-translation-layer-i686-void
+          path: |
+            dist/android-translation-layer-i686-void.tar.gz
+            dist/build.log
+          if-no-files-found: error
